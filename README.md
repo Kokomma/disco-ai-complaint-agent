@@ -3,7 +3,7 @@
 > WhatsApp-based complaint-agent demo for Nigerian Distribution Companies, with English and Pidgin triage, ticket logging, and SLA tracking.
 
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.111-009688?logo=fastapi)
-![Claude](https://img.shields.io/badge/Claude_API-Sonnet-orange)
+![Gemini](https://img.shields.io/badge/Gemini-API-4285F4)
 ![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?logo=supabase)
 ![Twilio](https://img.shields.io/badge/Twilio-WhatsApp-F22F46?logo=twilio)
 
@@ -70,7 +70,7 @@ FastAPI Application (main.py)
 
 ### Prerequisites
 - Python 3.11+
-- [Anthropic API key](https://console.anthropic.com) (free tier works)
+- [Gemini API key](https://aistudio.google.com/app/apikey)
 - [Twilio account](https://twilio.com) (free trial works)
 - [Supabase project](https://supabase.com) (free tier works)
 
@@ -108,9 +108,10 @@ python bot/test_agent.py
 1. Install ngrok: https://ngrok.com
 2. Run: ngrok http 8000
 3. Copy the https URL (e.g. https://abc123.ngrok.io)
-4. In Twilio Console: Messaging → Try it out → Send a WhatsApp message Sandbox settings → When a message comes in: https://abc123.ngrok.io/webhook/whatsapp
-5. Send "join <your-keyword>" to +1 415 523 8886
-6. Then send any complaint message
+4. Set `PUBLIC_WEBHOOK_URL` in `.env` to the exact public URL ending in `/webhook/whatsapp`, such as `https://abc123.ngrok.io/webhook/whatsapp`.
+5. In Twilio Console, set the WhatsApp Sandbox "When a message comes in" URL to the same value.
+6. Send "join <your-keyword>" to +1 415 523 8886, then send a complaint.
+
 
 ---
 
