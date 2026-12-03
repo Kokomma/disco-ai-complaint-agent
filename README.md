@@ -1,9 +1,9 @@
 # 🤖 AI Customer Complaint Agent for DisCos — AI-001
 
-> **WhatsApp-based AI complaint handler for Nigerian Distribution Companies — intelligent triage, Pidgin/English support, Supabase ticket logging, and real-time SLA tracking.**
+> WhatsApp-based complaint-agent demo for Nigerian Distribution Companies, with English and Pidgin triage, ticket logging, and SLA tracking.
 
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.111-009688?logo=fastapi)
-![Claude](https://img.shields.io/badge/Claude_API-Sonnet-orange)
+![Gemini](https://img.shields.io/badge/Gemini-API-4285F4)
 ![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?logo=supabase)
 ![Twilio](https://img.shields.io/badge/Twilio-WhatsApp-F22F46?logo=twilio)
 
@@ -17,9 +17,9 @@ Nigerian DisCo customer service is overwhelmed:
 - No intelligent triage — all complaints hit the same queue regardless of urgency
 - Zero support for Pidgin English — the most common language Nigerian customers actually use
 
-**This project builds a production-ready AI complaint agent that:**
+**This project demonstrates an AI complaint agent that:**
 - Receives complaints via WhatsApp (Nigeria's dominant messenger platform)
-- Classifies into 9 NERC-aligned categories using Claude Sonnet
+- Classifies into 9 NERC-aligned categories using Gemini
 - Understands English, Pidgin English, and mixed language naturally
 - Responds empathetically within seconds with a reference ticket number
 - Logs structured tickets to Supabase with SLA tracking and escalation logic
@@ -38,9 +38,9 @@ Twilio WhatsApp API
 FastAPI Application (main.py)
 ├── POST /webhook/whatsapp   ← receives Twilio events
 ├── POST /api/classify        ← direct test endpoint
-└── GET  /api/tickets         ← ops dashboard feed
+└── GET  /api/tickets         ← ops feed protected by `X-API-Key`
 │
-├──► Claude API (Sonnet)
+├──► Gemini API
 │    • 9-category classification
 │    • Pidgin / English detection
 │    • Sentiment analysis
@@ -70,7 +70,7 @@ FastAPI Application (main.py)
 
 ### Prerequisites
 - Python 3.11+
-- [Anthropic API key](https://console.anthropic.com) (free tier works)
+- [Gemini API key](https://aistudio.google.com/app/apikey)
 - [Twilio account](https://twilio.com) (free trial works)
 - [Supabase project](https://supabase.com) (free tier works)
 
@@ -84,8 +84,8 @@ pip install -r requirements.txt
 ### Step 2 — Configure Environment
 ```bash
 cp .env.example .env
-# Fill in your API keys
 ```
+Add your Gemini API key, Twilio credentials, and long random values for `CLASSIFY_API_KEY` and `OPS_API_KEY`. For local-only use, the direct classify endpoint accepts loopback requests when `CLASSIFY_API_KEY` is empty. Ticket retrieval stays disabled until `OPS_API_KEY` is set.
 
 ### Step 3 — Set up Supabase
 1. Create project at supabase.com
@@ -108,9 +108,10 @@ python bot/test_agent.py
 1. Install ngrok: https://ngrok.com
 2. Run: ngrok http 8000
 3. Copy the https URL (e.g. https://abc123.ngrok.io)
-4. In Twilio Console: Messaging → Try it out → Send a WhatsApp message Sandbox settings → When a message comes in: https://abc123.ngrok.io/webhook/whatsapp
-5. Send "join <your-keyword>" to +1 415 523 8886
-6. Then send any complaint message
+4. Set `PUBLIC_WEBHOOK_URL` in `.env` to the exact public URL ending in `/webhook/whatsapp`, such as `https://abc123.ngrok.io/webhook/whatsapp`.
+5. In Twilio Console, set the WhatsApp Sandbox "When a message comes in" URL to the same value.
+6. Send "join <your-keyword>" to +1 415 523 8886, then send a complaint.
+
 
 ---
 
@@ -141,7 +142,7 @@ python bot/test_agent.py
 | Tool | Purpose |
 |------|---------|
 | FastAPI | REST API + WhatsApp webhook |
-| Claude API (Sonnet) | Complaint classification + response |
+| Gemini API | Complaint classification + response |
 | Twilio WhatsApp | Incoming/outgoing WhatsApp messages |
 | Supabase | PostgreSQL + REST API + RLS |
 | Python 3.11 | Backend logic |
@@ -151,3 +152,12 @@ python bot/test_agent.py
 ---
 
 *Built by Ella — Portfolio | [LinkedIn](https://linkedin.com/in/emmanuella-samuel/) | [GitHub](https://github.com/Kokomma)*
+
+
+## Security notes
+
+- The WhatsApp webhook validates Twilio's signature using the exact configured `PUBLIC_WEBHOOK_URL`.
+- `GET /api/tickets` requires an `X-API-Key` header matching `OPS_API_KEY`.
+- The direct classify route is available locally without a key. Set `CLASSIFY_API_KEY` before exposing it remotely.
+- Set `ALLOWED_ORIGINS` to the exact browser origins you use. Do not use wildcard origins on a public deployment.
+- Complaint text and phone numbers are not written to application logs.

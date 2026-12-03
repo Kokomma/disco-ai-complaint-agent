@@ -5,18 +5,20 @@ FastAPI application — AI DisCo Customer Complaint Agent.
 Author: Ella | Portfolio AI-001
 """
 
-from fastapi import FastAPI, Request, BackgroundTasks
+from fastapi import FastAPI, Request, BackgroundTasks, Header, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional
 import os
 import json
+import hmac
 import uuid
 import httpx
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 from loguru import logger
+from twilio.request_validator import RequestValidator
 
 load_dotenv()
 
@@ -26,15 +28,27 @@ app = FastAPI(
     version="1.0.0",
 )
 
+ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "ALLOWED_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000",
+    ).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-API-Key"],
 )
 
-ANTHROPIC_API_KEY      = os.getenv("ANTHROPIC_API_KEY")
 GEMINI_API_KEY         = os.getenv("GEMINI_API_KEY")
+GEMINI_MODEL           = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+CLASSIFY_API_KEY       = os.getenv("CLASSIFY_API_KEY")
+OPS_API_KEY            = os.getenv("OPS_API_KEY")
+PUBLIC_WEBHOOK_URL     = os.getenv("PUBLIC_WEBHOOK_URL")
 TWILIO_ACCOUNT_SID     = os.getenv("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN      = os.getenv("TWILIO_AUTH_TOKEN")
 TWILIO_WHATSAPP_NUMBER = os.getenv("TWILIO_WHATSAPP_NUMBER", "whatsapp:+14155238886")
@@ -116,10 +130,12 @@ Respond ONLY with valid JSON, no markdown, no extra text:
   "escalation_reason": "<reason if escalate true, else null>"
 }"""
 
-    gemini_key = os.getenv("GEMINI_API_KEY")
+    if not GEMINI_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY is not configured")
+
     url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-1.5-flash:generateContent?key={gemini_key}"
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
     )
 
     payload = {
@@ -138,7 +154,7 @@ Respond ONLY with valid JSON, no markdown, no extra text:
         r = await client.post(url, json=payload)
 
     if r.status_code != 200:
-        logger.error(f"Gemini API error: {r.status_code} — {r.text}")
+        logger.error(f"Gemini API request failed with status {r.status_code}")
         raise Exception("Classification service unavailable")
 
     try:
@@ -241,14 +257,22 @@ async def health():
 
 @app.post("/webhook/whatsapp")
 async def whatsapp_webhook(request: Request, tasks: BackgroundTasks):
+    if not TWILIO_AUTH_TOKEN:
+        raise HTTPException(status_code=503, detail="Twilio webhook validation is not configured")
+
     form = await request.form()
+    signature = request.headers.get("X-Twilio-Signature", "")
+    webhook_url = PUBLIC_WEBHOOK_URL or str(request.url)
+    if not RequestValidator(TWILIO_AUTH_TOKEN).validate(webhook_url, form, signature):
+        raise HTTPException(status_code=403, detail="Invalid Twilio signature")
+
     body        = form.get("Body", "").strip()
     from_number = form.get("From", "")
 
     if not body:
         return PlainTextResponse("", status_code=200)
 
-    logger.info(f"Message from {from_number}: {body[:80]}")
+    logger.info(f"Received WhatsApp complaint ({len(body)} characters)")
 
     try:
         result = await classify_complaint(body, from_number)
@@ -289,8 +313,18 @@ async def whatsapp_webhook(request: Request, tasks: BackgroundTasks):
 
 
 @app.post("/api/classify")
-async def classify_direct(req: ClassifyRequest):
-    result    = await classify_complaint(req.message, req.phone)
+async def classify_direct(
+    req: ClassifyRequest,
+    request: Request,
+    x_api_key: Optional[str] = Header(default=None),
+):
+    if CLASSIFY_API_KEY:
+        if not hmac.compare_digest(x_api_key or "", CLASSIFY_API_KEY):
+            raise HTTPException(status_code=401, detail="Invalid API key")
+    elif not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=503, detail="Set CLASSIFY_API_KEY before exposing this endpoint")
+
+    result    = await classify_complaint(req.message, req.phone or "+2340000000000")
     ticket_id = f"TKT-{uuid.uuid4().hex[:8].upper()}"
     category  = result.get("category", "other")
     return {
@@ -313,10 +347,16 @@ async def classify_direct(req: ClassifyRequest):
 async def get_tickets(
     status: Optional[str] = None,
     priority: Optional[str] = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1, le=100),
+    x_api_key: Optional[str] = Header(default=None),
 ):
+    if not OPS_API_KEY:
+        raise HTTPException(status_code=503, detail="Ticket access is disabled until OPS_API_KEY is configured")
+    if not hmac.compare_digest(x_api_key or "", OPS_API_KEY):
+        raise HTTPException(status_code=401, detail="Invalid API key")
+
     if not SUPABASE_URL or not SUPABASE_KEY:
-        return {"error": "Supabase not configured", "tickets": []}
+        raise HTTPException(status_code=503, detail="Supabase is not configured")
 
     params = {"order": "created_at.desc", "limit": limit}
     if status:
@@ -324,7 +364,7 @@ async def get_tickets(
     if priority:
         params["priority"] = f"eq.{priority}"
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=15.0) as client:
         r = await client.get(
             f"{SUPABASE_URL}/rest/v1/complaint_tickets",
             headers={"apikey": SUPABASE_KEY,
